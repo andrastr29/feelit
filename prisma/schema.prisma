@@ -1,0 +1,149 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// =============================================================================
+// LEGACY MODEL - akan dimigrasi ke Conversation + Message
+// Jangan hapus dulu sampai migrasi data selesai
+// =============================================================================
+model VentSession {
+  id            String   @id @default(cuid())
+  createdAt     DateTime @default(now())
+  mood          String   // 'marah' | 'sedih' | 'cemas' | 'lelah' | 'campur'
+  text          String   @db.Text // isi curhat (TEXT untuk mendukung teks panjang)
+  aiReply       String?  @db.Text // jawaban AI, nanti diisi (TEXT untuk teks panjang)
+  allowTraining Boolean  @default(false)
+  riskFlag      String   @default("none") // 'none' | 'self_harm' | 'violence' | ...
+  ipHash        String?  // optional
+}
+
+// =============================================================================
+// CHAT V1 MODELS - User, Conversation, Message
+// =============================================================================
+
+/// Enum untuk role pengirim pesan
+enum MessageRole {
+  USER
+  AI
+}
+
+/// Enum untuk risk flag pada pesan (safety check)
+enum RiskFlag {
+  NONE
+  SELF_HARM
+  VIOLENCE
+  CRISIS
+}
+
+/// User - pengguna terdaftar feelit
+model User {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  username      String?        @unique // opsional, untuk posting non-anonim
+  passwordHash  String         // hash password, nanti upgrade ke bcrypt/argon2
+  gender        String?        // 'female' | 'male' | 'nonbinary' | 'prefer_not_say'
+  ageGroup      String?        // 'teen_13_17' | 'young_adult_18_24' | 'adult_25_34' | 'adult_35_49' | 'senior_50_plus' | 'prefer_not_say'
+  allowTraining Boolean?       // null = belum pilih, true = boleh, false = tidak boleh (data di-encrypt)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  conversations Conversation[]
+
+  // Relasi ke fitur "Ruang Bersama"
+  posts         Post[]
+  postLikes     PostLike[]
+  postComments  PostComment[]
+
+  @@index([email])
+}
+
+/// Conversation - thread percakapan curhat
+model Conversation {
+  id            String    @id @default(cuid())
+  title         String?   // opsional, bisa auto-generate dari pesan pertama
+  mood          String?   // 'marah' | 'sedih' | 'cemas' | 'lelah' | 'campur' | null
+  allowTraining Boolean   @default(false)
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages      Message[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+/// Message - pesan individual dalam conversation
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           MessageRole
+  content        String       @db.Text
+  riskFlag       RiskFlag     @default(NONE)
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId])
+}
+
+// =============================================================================
+// RUANG BERSAMA - Post anonim, Like, Comment
+// =============================================================================
+
+/// Post - curhat anonim yang dipublish ke ruang bersama
+model Post {
+  id              String        @id @default(cuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content         String        @db.Text
+  imageUrl        String?       // URL gambar opsional (untuk fitur upload nanti)
+  allowTraining   Boolean       @default(false)
+  commentsEnabled Boolean       @default(true) // Jika false, komentar dimatikan
+  isAnonymous     Boolean       @default(true) // Jika false, tampilkan username
+  riskFlag        RiskFlag      @default(NONE)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  likes           PostLike[]
+  comments        PostComment[]
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+/// PostLike - like pada post (unique per user per post)
+model PostLike {
+  id        String   @id @default(cuid())
+  postId    String
+  userId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([postId, userId])
+  @@index([userId])
+}
+
+/// PostComment - komentar anonim pada post
+model PostComment {
+  id        String   @id @default(cuid())
+  postId    String
+  userId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content   String   @db.Text
+  riskFlag  RiskFlag @default(NONE)
+  createdAt DateTime @default(now())
+
+  @@index([postId])
+  @@index([userId])
+}
